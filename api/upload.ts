@@ -139,16 +139,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   // Step 2: POST the grouped payload (deep insert with _Item).
   // The body is stringified explicitly so the Content-Type header is always
-  // application/json - if SAP receives a request without it, it tries to
-  // parse the body as XML ("Error while parsing an XML stream").
+  // present - without it SAP tries to parse the body as XML.
+  // IEEE754Compatible=true is required because the payload sends Edm.Decimal
+  // values (PackingRatio, Quantity) as strings like "6.000" - without this
+  // flag the OData V4 deserializer expects raw JSON numbers and fails with
+  // CX_SXML_PARSE_ERROR ("Error while parsing an XML stream").
   try {
     const sapResponse = await axios.post(url, JSON.stringify(payload), {
       auth,
       headers: {
         'x-csrf-token': csrfToken,
         Cookie: cookies,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
+        'Content-Type': 'application/json;charset=UTF-8;IEEE754Compatible=true',
+        Accept: 'application/json;odata.metadata=minimal;IEEE754Compatible=true',
+        'OData-Version': '4.0',
       },
       timeout: 55000,
     });
