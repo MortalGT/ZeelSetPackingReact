@@ -1,7 +1,8 @@
 /** Shared types for the upload utility. */
 
-/** The 16 columns of the upload Excel, in template order. */
+/** The 17 columns of the upload Excel, in template order. */
 export const EXCEL_COLUMNS = [
+  'Counter',
   'PostingDate',
   'DocumentDate',
   'HeaderText',
@@ -21,6 +22,8 @@ export const EXCEL_COLUMNS = [
 ] as const;
 
 export interface ExcelRow {
+  /** Identifies which rows belong to the same SAP transaction. */
+  Counter: string;
   PostingDate: string;
   DocumentDate: string;
   HeaderText: string;
@@ -48,8 +51,18 @@ export interface ParsedRow {
   validationErrors: string[];
 }
 
-/** Item as sent to SAP inside "_Item". */
-export type SapItem = Omit<ExcelRow, 'PostingDate' | 'DocumentDate' | 'HeaderText'>;
+/**
+ * Item as sent to SAP inside "_Item". Counter and the header fields are
+ * excluded; PackingRatio and Quantity are sent as strings ("6.000")
+ * because the SAP service expects decimal values in string form.
+ */
+export type SapItem = Omit<
+  ExcelRow,
+  'Counter' | 'PostingDate' | 'DocumentDate' | 'HeaderText' | 'PackingRatio' | 'Quantity'
+> & {
+  PackingRatio: string;
+  Quantity: string;
+};
 
 /** One grouped SAP payload (deep insert: header + items). */
 export interface SapPayload {

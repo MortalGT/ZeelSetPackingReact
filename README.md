@@ -33,7 +33,7 @@ The browser never sees the SAP URL, username, or password.
 │   │   └── uploadService.ts     Calls /api/upload
 │   ├── utils/
 │   │   ├── excelUtils.ts        Parse Excel, template download, result Excel
-│   │   ├── grouping.ts          Group rows by PostingDate+DocumentDate+HeaderText
+│   │   ├── grouping.ts          Group rows by Counter (one SAP document per Counter)
 │   │   └── validation.ts        Required-field and numeric validation
 │   ├── App.tsx
 │   ├── main.tsx
@@ -45,16 +45,20 @@ The browser never sees the SAP URL, username, or password.
 
 ## How it works
 
-1. **Download Sample Template** – gets an `.xlsx` with the 16 expected columns and two sample rows.
+1. **Download Sample Template** – gets an `.xlsx` with the 17 expected columns (Counter first)
+   and three sample rows showing two Counter groups.
 2. **Upload Excel** – the file is parsed with SheetJS and each row is validated:
-   - Required: PostingDate, DocumentDate, HeaderText, Plant, SalesOrder, SalesOrderItem,
-     BarcodeNumber, Batch, ProductionOrder
+   - Required: Counter, PostingDate, DocumentDate, HeaderText, Plant, SalesOrder,
+     SalesOrderItem, BarcodeNumber, Batch, ProductionOrder
    - Numeric: Quantity > 0, PackingRatio > 0
    - `SalesOrderItem` is zero-padded to 6 digits and `ProductionOrder` to 12 digits
      (Excel strips leading zeros from numeric cells).
-3. **Upload to SAP** – valid rows are grouped by `PostingDate + DocumentDate + HeaderText`.
-   Each group becomes one deep-insert payload (`Header` + `_Item[]`) and is sent sequentially
-   to `/api/upload`. Invalid rows are skipped and reported with their validation errors.
+3. **Upload to SAP** – valid rows are grouped by their **Counter** value: all rows with the
+   same Counter become one deep-insert payload (`Header` + `_Item[]`) and therefore one SAP
+   document. The header fields are taken from the first row of each Counter group, and
+   `PackingRatio`/`Quantity` are sent as 3-decimal strings (e.g. `"6.000"`). Payloads are
+   sent sequentially to `/api/upload`; each response is awaited before the next Counter is
+   processed. Invalid rows are skipped and reported with their validation errors.
 4. **Download Result Excel** – original columns plus `Status`, `SAP Message`, and
    `Material Document Number`. Successful rows are highlighted green, failed rows red.
    File name: `Upload_Result_YYYYMMDD_HHMMSS.xlsx`.

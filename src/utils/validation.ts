@@ -5,6 +5,7 @@
 import { ExcelRow } from '../types';
 
 const REQUIRED_FIELDS: (keyof ExcelRow)[] = [
+  'Counter',
   'PostingDate',
   'DocumentDate',
   'HeaderText',
@@ -16,14 +17,16 @@ const REQUIRED_FIELDS: (keyof ExcelRow)[] = [
   'ProductionOrder',
 ];
 
+/** Fields that are zero-padded during parsing - an empty cell becomes all zeros. */
+const PADDED_FIELDS: (keyof ExcelRow)[] = ['SalesOrderItem', 'ProductionOrder'];
+
 /** Returns a list of validation errors; empty when the row is valid. */
 export function validateRow(row: ExcelRow): string[] {
   const errors: string[] = [];
 
   for (const field of REQUIRED_FIELDS) {
     const value = String(row[field] ?? '').trim();
-    // Padded fields end up as all zeros when the cell was empty.
-    if (value === '' || /^0+$/.test(value)) {
+    if (value === '' || (PADDED_FIELDS.includes(field) && /^0+$/.test(value))) {
       errors.push(`${field} is required`);
     }
   }

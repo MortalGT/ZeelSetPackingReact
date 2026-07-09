@@ -180,7 +180,7 @@ export default function App() {
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
               <Chip label={fileName} color="primary" variant="outlined" />
               <Chip label={`${parsedRows.length} rows`} />
-              <Chip label={`${groupCount} SAP payload(s)`} />
+              <Chip label={`${groupCount} Counter group(s) = ${groupCount} SAP document(s)`} />
               {invalidCount > 0 && (
                 <Chip label={`${invalidCount} invalid row(s) - will be skipped`} color="warning" />
               )}
