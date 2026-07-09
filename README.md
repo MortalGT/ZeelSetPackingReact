@@ -120,3 +120,4 @@ npm run build
 - The serverless function fetches an `x-csrf-token` (required by SAP RAP for
   modifying requests) before each POST and forwards the SAP session cookies.
 - SAP errors are returned per group; one failing group does not stop the run.
+
