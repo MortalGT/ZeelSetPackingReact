@@ -23,25 +23,30 @@ interface UploadResponse {
   materialDocument: string;
 }
 
-/** Extract a human-readable error message from an SAP OData error response. */
-function extractSapError(error: unknown): string {
+/**
+ * Build a readable message from an SAP/axios error, including the HTTP
+ * status and the OData error code so failures can be diagnosed from the
+ * result Excel alone.
+ */
+function sapErrorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
-    const axiosError = error as AxiosError<any>;
-    const data = axiosError.response?.data;
-    // OData V4 error format: { "error": { "code": "...", "message": "..." } }
-    if (data?.error?.message) {
-      return typeof data.error.message === 'string'
-        ? data.error.message
-        : data.error.message.value ?? JSON.stringify(data.error.message);
-    }
-    if (typeof data === 'string' && data.length > 0) {
+    const response = (error as AxiosError<any>).response;
+    const data = response?.data;
+    let detail = '';
+    // OData error format: { "error": { "code": "...", "message": "..." } }
+    // (V2 nests message as { value: "..." }, V4 uses a plain string)
+    if (data?.error) {
+      const message =
+        typeof data.error.message === 'string' ? data.error.message : data.error.message?.value;
+      detail = [data.error.code, message].filter(Boolean).join(' - ');
+    } else if (typeof data === 'string' && data.length > 0) {
       // Trim HTML/long bodies to something readable
-      return data.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500);
+      detail = data.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500);
     }
-    if (axiosError.response) {
-      return `SAP returned HTTP ${axiosError.response.status} ${axiosError.response.statusText}`;
+    if (response) {
+      return `HTTP ${response.status}${detail ? `: ${detail}` : ` ${response.statusText}`}`;
     }
-    return axiosError.message;
+    return error.message;
   }
   return error instanceof Error ? error.message : 'Unknown error';
 }
@@ -61,6 +66,12 @@ function extractMaterialDocument(data: unknown): string {
   return '';
 }
 
+function fail(res: VercelResponse, message: string): void {
+  // Handled failures use HTTP 200 with success=false so the frontend can
+  // record the message per group and keep going.
+  res.status(200).json({ success: false, message, materialDocument: '' } satisfies UploadResponse);
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     res.status(405).json({ success: false, message: 'Method not allowed', materialDocument: '' });
@@ -71,18 +82,37 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!SAP_API_URL || !SAP_USERNAME || !SAP_PASSWORD) {
     res.status(500).json({
       success: false,
-      message: 'Server is not configured. Set SAP_API_URL, SAP_USERNAME and SAP_PASSWORD environment variables.',
+      message:
+        'Server is not configured. Set SAP_API_URL, SAP_USERNAME and SAP_PASSWORD environment variables.',
       materialDocument: '',
     } satisfies UploadResponse);
     return;
   }
 
-  const auth = { username: SAP_USERNAME, password: SAP_PASSWORD };
+  // Normalize the incoming body: Vercel parses JSON requests into an object,
+  // but be defensive in case it arrives as a raw string or not at all.
+  let payload: unknown = req.body;
+  if (typeof payload === 'string') {
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      fail(res, 'Request body is not valid JSON.');
+      return;
+    }
+  }
+  if (!payload || typeof payload !== 'object' || !Array.isArray((payload as any)._Item)) {
+    fail(res, 'Request body is empty or missing the _Item array - nothing was sent to SAP.');
+    return;
+  }
 
+  const url = SAP_API_URL.trim();
+  const auth = { username: SAP_USERNAME.trim(), password: SAP_PASSWORD };
+
+  // Step 1: fetch CSRF token + session cookies (required by SAP RAP for POST).
+  let csrfToken: string;
+  let cookies: string;
   try {
-    // Step 1: fetch CSRF token + session cookies.
-    // $top=0 keeps the response body empty - we only need the headers.
-    const tokenResponse = await axios.get(`${SAP_API_URL}?$top=0`, {
+    const tokenResponse = await axios.get(`${url}?$top=1`, {
       auth,
       headers: {
         'x-csrf-token': 'fetch',
@@ -91,23 +121,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       timeout: 30000,
     });
 
-    const csrfToken = tokenResponse.headers['x-csrf-token'] as string | undefined;
+    csrfToken = (tokenResponse.headers['x-csrf-token'] as string | undefined) ?? '';
     // Forward the SAP session cookies, otherwise the token is not accepted.
-    const cookies = (tokenResponse.headers['set-cookie'] ?? [])
+    cookies = (tokenResponse.headers['set-cookie'] ?? [])
       .map((cookie) => cookie.split(';')[0])
       .join('; ');
 
     if (!csrfToken) {
-      res.status(200).json({
-        success: false,
-        message: 'Could not obtain CSRF token from SAP.',
-        materialDocument: '',
-      } satisfies UploadResponse);
+      fail(res, 'CSRF token fetch: SAP did not return an x-csrf-token header.');
       return;
     }
+  } catch (error) {
+    console.error('CSRF token fetch failed:', error);
+    fail(res, `CSRF token fetch failed: ${sapErrorMessage(error)}`);
+    return;
+  }
 
-    // Step 2: POST the grouped payload (deep insert with _Item).
-    const sapResponse = await axios.post(SAP_API_URL, req.body, {
+  // Step 2: POST the grouped payload (deep insert with _Item).
+  // The body is stringified explicitly so the Content-Type header is always
+  // application/json - if SAP receives a request without it, it tries to
+  // parse the body as XML ("Error while parsing an XML stream").
+  try {
+    const sapResponse = await axios.post(url, JSON.stringify(payload), {
       auth,
       headers: {
         'x-csrf-token': csrfToken,
@@ -124,12 +159,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       materialDocument: extractMaterialDocument(sapResponse.data),
     } satisfies UploadResponse);
   } catch (error) {
-    // Handled failures are returned with HTTP 200 and success=false so the
-    // frontend can record the SAP message per group and keep going.
-    res.status(200).json({
-      success: false,
-      message: extractSapError(error),
-      materialDocument: '',
-    } satisfies UploadResponse);
+    console.error('SAP POST failed:', error);
+    fail(res, `SAP POST failed: ${sapErrorMessage(error)}`);
   }
 }
