@@ -1,0 +1,23 @@
+# Dependencies
+node_modules
+
+# Build output
+dist
+*.tsbuildinfo
+
+
+# Environment variables (never commit real credentials)
+.env
+.env.local
+.env.*.local
+
+# Vercel
+.vercel
+
+# Editor / OS
+.vscode
+.idea
+.DS_Store
+*.log
+.claude
+
