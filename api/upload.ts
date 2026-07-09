@@ -52,18 +52,19 @@ function sapErrorMessage(error: unknown): string {
 }
 
 /**
- * Find the material document number in the SAP response.
- * The created entity is returned by RAP; the property name may vary slightly
- * per service, so match any key containing "materialdoc".
+ * Shape of the created Header entity returned by the RAP service.
+ * Only the fields needed for the result Excel are declared.
  */
-function extractMaterialDocument(data: unknown): string {
-  if (!data || typeof data !== 'object') return '';
-  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
-    if (/materialdoc/i.test(key) && value) {
-      return String(value);
-    }
-  }
-  return '';
+interface SapHeaderResponse {
+  /** "SUCCESS" when the material document was created. */
+  Status?: string;
+  /** Human-readable message, e.g. "Material Document 4900003309 created successfully...". */
+  Mess?: string;
+  /** Material document number. */
+  Zmblnr?: string;
+  /** Material document year. */
+  Zmjahr?: string;
+  SAP__Messages?: { message?: string }[];
 }
 
 function fail(res: VercelResponse, message: string): void {
@@ -157,10 +158,26 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       timeout: 55000,
     });
 
+    // The RAP service wraps the material document posting, so the HTTP call
+    // can succeed (201) while the business status inside the entity reports
+    // a failure - trust the Status field of the returned Header entity.
+    const data = (sapResponse.data ?? {}) as SapHeaderResponse;
+    const status = (data.Status ?? '').trim().toUpperCase();
+    const success = status === '' ? true : status === 'SUCCESS';
+
+    const sapMessages = (data.SAP__Messages ?? [])
+      .map((m) => m.message)
+      .filter(Boolean)
+      .join('; ');
+    const message =
+      data.Mess?.trim() ||
+      sapMessages ||
+      (success ? 'Uploaded successfully' : `SAP returned status ${data.Status}`);
+
     res.status(200).json({
-      success: true,
-      message: 'Uploaded successfully',
-      materialDocument: extractMaterialDocument(sapResponse.data),
+      success,
+      message,
+      materialDocument: success ? (data.Zmblnr ?? '') : '',
     } satisfies UploadResponse);
   } catch (error) {
     console.error('SAP POST failed:', error);
